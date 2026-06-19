@@ -24,6 +24,15 @@ public sealed class CharTokenizer
         return result;
     }
 
+    public long[] EncodeSafe(string text)
+    {
+        var result = new List<long>(text.Length);
+        foreach (var c in text)
+            if (_stoi.TryGetValue(c, out var id))
+                result.Add(id);
+        return result.ToArray();
+    }
+
     public string Decode(IEnumerable<long> tokens)
     {
         return new string(tokens.Select(t => _itos[t]).ToArray());

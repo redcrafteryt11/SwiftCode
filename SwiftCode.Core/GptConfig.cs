@@ -2,8 +2,8 @@
 
 public sealed record GptConfig(
     int VocabSize,
-    int BlockSize = 128,
-    int NEmbed = 256,
-    int NHead = 8,
-    int NLayer = 6,
-    double Dropout = 0.1);
+    int BlockSize = 256,
+    int NEmbed = 768,
+    int NHead = 12,
+    int NLayer = 12,
+    double Dropout = 0.2);

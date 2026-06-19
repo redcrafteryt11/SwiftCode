@@ -38,18 +38,28 @@ public sealed class GptModel : nn.Module<Tensor, Tensor>
         return _head.forward(x2);
     }
 
-    public Tensor Generate(Tensor idx, int maxNewTokens)
+    public Tensor Generate(Tensor idx, int maxNewTokens, double temperature = 1.0, double repetitionPenalty = 1.3)
     {
         for (var i = 0; i < maxNewTokens; i++)
         {
+            using var scope = NewDisposeScope();
             using var cond = idx.shape[1] <= _blockSize ? idx.alias() : idx[.., (int)(idx.shape[1] - _blockSize)..];
             using var logits = forward(cond);
-            using var last = logits[.., -1, ..];
-            using var probs = nn.functional.softmax(last, -1);
-            using var next = multinomial(probs, 1);
+            using var last = logits[.., -1, ..].squeeze(0);
+            var recent = idx[0].data<long>().ToArray();
+            var seen = new HashSet<long>(recent);
+            using var penalized = last.clone();
+            foreach (var token in seen)
+            {
+                var val = penalized[(int)token].item<float>();
+                penalized[(int)token] = val > 0 ? (float)(val / repetitionPenalty) : (float)(val * repetitionPenalty);
+            }
+            using var scaled = penalized / temperature;
+            using var probs = nn.functional.softmax(scaled, -1);
+            using var next = multinomial(probs, 1).reshape(1, 1);
             var newIdx = cat([idx, next], 1);
             idx.Dispose();
-            idx = newIdx;
+            idx = newIdx.MoveToOuterDisposeScope();
         }
         return idx;
     }
