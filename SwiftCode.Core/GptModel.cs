@@ -38,7 +38,7 @@ public sealed class GptModel : nn.Module<Tensor, Tensor>
         return _head.forward(x2);
     }
 
-    public Tensor Generate(Tensor idx, int maxNewTokens, double temperature = 1.0, double repetitionPenalty = 1.3)
+    public Tensor Generate(Tensor idx, int maxNewTokens, double temperature = 1.0, double repetitionPenalty = 1.3, long stopToken = -1)
     {
         for (var i = 0; i < maxNewTokens; i++)
         {
@@ -57,9 +57,12 @@ public sealed class GptModel : nn.Module<Tensor, Tensor>
             using var scaled = penalized / temperature;
             using var probs = nn.functional.softmax(scaled, -1);
             using var next = multinomial(probs, 1).reshape(1, 1);
+            var nextToken = next.item<long>();
             var newIdx = cat([idx, next], 1);
             idx.Dispose();
             idx = newIdx.MoveToOuterDisposeScope();
+            if (stopToken >= 0 && nextToken == stopToken)
+                break;
         }
         return idx;
     }

@@ -7,19 +7,28 @@ public sealed partial class BpeTokenizer
 {
     private const int ByteBase = 256;
 
+    private static readonly string[] Specials = ["<|user|>", "<|plan|>", "<|code|>", "<|end|>"];
+
     [GeneratedRegex(@" ?[A-Za-z]+| ?[0-9]+| ?[^A-Za-z0-9\s]+|\s+")]
     private static partial Regex ChunkPattern();
 
     private readonly Dictionary<(int, int), int> _merges;
     private readonly byte[][] _tokenBytes;
+    private readonly int _specialStart;
     private readonly Dictionary<string, long[]> _cache = new();
 
     public int VocabSize => _tokenBytes.Length;
 
+    public long User => _specialStart + 0;
+    public long Plan => _specialStart + 1;
+    public long Code => _specialStart + 2;
+    public long End => _specialStart + 3;
+
     private BpeTokenizer(IReadOnlyList<(int a, int b)> merges)
     {
         _merges = new Dictionary<(int, int), int>(merges.Count);
-        _tokenBytes = new byte[ByteBase + merges.Count][];
+        _specialStart = ByteBase + merges.Count;
+        _tokenBytes = new byte[_specialStart + Specials.Length][];
         for (var b = 0; b < ByteBase; b++)
             _tokenBytes[b] = [(byte)b];
         for (var i = 0; i < merges.Count; i++)
@@ -29,6 +38,8 @@ public sealed partial class BpeTokenizer
             _merges[(a, b)] = id;
             _tokenBytes[id] = [.. _tokenBytes[a], .. _tokenBytes[b]];
         }
+        for (var i = 0; i < Specials.Length; i++)
+            _tokenBytes[_specialStart + i] = Encoding.UTF8.GetBytes(Specials[i]);
     }
 
     public static BpeTokenizer Train(string text, int vocabSize)
@@ -88,7 +99,7 @@ public sealed partial class BpeTokenizer
 
     public void Save(string path)
     {
-        var merges = new (int a, int b)[_tokenBytes.Length - ByteBase];
+        var merges = new (int a, int b)[_merges.Count];
         foreach (var ((a, b), id) in _merges)
             merges[id - ByteBase] = (a, b);
 
@@ -111,11 +122,31 @@ public sealed partial class BpeTokenizer
 
     public long[] EncodeSafe(string text) => Encode(text);
 
+    public long[] EncodeExample(string prompt, string plan, string code)
+    {
+        var result = new List<long> { User };
+        result.AddRange(Encode(prompt));
+        result.Add(Plan);
+        result.AddRange(Encode(plan));
+        result.Add(Code);
+        result.AddRange(Encode(code));
+        result.Add(End);
+        return result.ToArray();
+    }
+
+    public long[] EncodePrompt(string prompt)
+    {
+        var result = new List<long> { User };
+        result.AddRange(Encode(prompt));
+        result.Add(Plan);
+        return result.ToArray();
+    }
+
     public string Decode(IEnumerable<long> tokens)
     {
         var bytes = new List<byte>();
         foreach (var token in tokens)
-            if (token >= 0 && token < _tokenBytes.Length)
+            if (token >= 0 && token < _specialStart)
                 bytes.AddRange(_tokenBytes[token]);
         return Encoding.UTF8.GetString(bytes.ToArray());
     }
