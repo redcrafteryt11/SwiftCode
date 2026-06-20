@@ -25,10 +25,9 @@ if (mode == "train")
     var model = new GptModel(config);
     model.to(device);
     var data = bpe.Encode(text);
-    var trainer = new GptTrainer(model, data, device, config.BlockSize, batchSize: 3, accumulationSteps: 16);
-    trainer.Train(6000);
-    model.save(modelPath);
-    Console.WriteLine($"Modell gespeichert: {modelPath}");
+    var trainer = new GptTrainer(model, data, device, config.BlockSize, modelPath, batchSize: 3, accumulationSteps: 16);
+    trainer.Train(20000);
+    Console.WriteLine($"Bestes Modell gespeichert: {modelPath}");
     return;
 }
 

@@ -14,15 +14,17 @@ public sealed class GptTrainer
     private readonly int _blockSize;
     private readonly int _accumulationSteps;
     private readonly string _logPath;
+    private readonly string _checkpointPath;
 
-    public GptTrainer(GptModel model, long[] data, Device device, int blockSize, int batchSize = 32,
-        int accumulationSteps = 1, string? logPath = null)
+    public GptTrainer(GptModel model, long[] data, Device device, int blockSize, string checkpointPath,
+        int batchSize = 32, int accumulationSteps = 1, string? logPath = null)
     {
         _model = model;
         _device = device;
         _blockSize = blockSize;
         _batchSize = batchSize;
         _accumulationSteps = Math.Max(1, accumulationSteps);
+        _checkpointPath = checkpointPath;
         _logPath = logPath ?? Path.Combine(AppContext.BaseDirectory, "train.log");
         var n = (int)(data.Length * 0.9);
         _train = tensor(data[..n], dtype: ScalarType.Int64).to(device);
@@ -31,7 +33,7 @@ public sealed class GptTrainer
     }
 
     public void Train(int steps, double learningRate = 6e-4, int warmupSteps = 150, double weightDecay = 0.1,
-        double maxGradNorm = 1.0, double minLrRatio = 0.1, int evalEvery = 250)
+        double maxGradNorm = 1.0, double minLrRatio = 0.1, int evalEvery = 250, int patience = 10)
     {
         using var optimizer = optim.AdamW(_model.parameters(), lr: learningRate, weight_decay: weightDecay);
         var scheduler = optim.lr_scheduler.LambdaLR(optimizer, epoch => LrFactor(epoch, steps, warmupSteps, minLrRatio));
@@ -45,6 +47,7 @@ public sealed class GptTrainer
         var bestVal = float.MaxValue;
         var lastEvalStep = 0;
         var lastEvalTime = 0.0;
+        var evalsWithoutImprovement = 0;
 
         for (var step = 0; step < steps; step++)
         {
@@ -78,16 +81,30 @@ public sealed class GptTrainer
                 var tokPerSec = itPerSec * _batchSize * _blockSize;
                 var remaining = optPerSec > 0 ? (steps - step) / optPerSec : 0;
                 var lr = scheduler.get_last_lr().First();
-                var marker = valLoss < bestVal ? " *best*" : "";
-                if (valLoss < bestVal) bestVal = valLoss;
+                var improved = valLoss < bestVal;
+                var marker = improved ? " *best*" : "";
                 Log($"step {step,5}/{steps} | train {trainLoss:F4} | val {valLoss:F4}{marker} | lr {lr:E2} | {itPerSec:F1} it/s | {tokPerSec:N0} tok/s | VRAM {Vram()} | eta {FormatTime(remaining)}");
+                if (improved)
+                {
+                    bestVal = valLoss;
+                    evalsWithoutImprovement = 0;
+                    _model.save(_checkpointPath);
+                    Log($"Checkpoint gespeichert: {_checkpointPath}");
+                }
+                else if (++evalsWithoutImprovement >= patience)
+                {
+                    Log($"Early-Stopping: {patience} Evals ohne Verbesserung. Abbruch bei step {step}.");
+                    lastEvalStep = step;
+                    lastEvalTime = elapsed;
+                    break;
+                }
                 lastEvalStep = step;
                 lastEvalTime = elapsed;
             }
         }
 
         sw.Stop();
-        Log($"Training beendet. Gesamtzeit: {FormatTime(sw.Elapsed.TotalSeconds)} | Beste val-Loss: {bestVal:F4}");
+        Log($"Training beendet. Gesamtzeit: {FormatTime(sw.Elapsed.TotalSeconds)} | Beste val-Loss: {bestVal:F4} | Bestes Modell: {_checkpointPath}");
     }
 
     private static double LrFactor(int step, int totalSteps, int warmupSteps, double minLrRatio)
